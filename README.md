@@ -10,7 +10,7 @@ Save your work before Start: open programs are closed.
 - Home, download and help: **https://www.geekstogo.com/hedgehog/** (questions go to the Geeks to Go forum).
 - Releases appear under GitHub Releases, each file's SHA-256 listed with it. None yet: the beta is being tested.
 - How it works and what it never touches: [SPEC.md](SPEC.md). How it's tested: [TESTING.md](TESTING.md).
-- Report a security problem: [SECURITY.md](SECURITY.md).
+- Report a security problem: [SECURITY.md](SECURITY.md). **Reviewers wanted:** [REVIEW.md](REVIEW.md).
 - Inspired by **TFC (Temp File Cleaner) by OldTimer** (2009). Thanks, OldTimer.
 
 ## Building
