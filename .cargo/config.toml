@@ -1,0 +1,7 @@
+# The C runtime is linked into the exe (nothing to install, no runtime DLL looked up beside the exe), and Control Flow
+# Guard is on.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard=yes"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard=yes"]

@@ -1,0 +1,241 @@
+name: build and test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Toolchain (pinned in rust-toolchain.toml)
+        run: rustup show
+      - name: Test
+        run: cargo test --locked -- --test-threads=4
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Toolchain (pinned in rust-toolchain.toml)
+        run: |
+          rustup show
+          rustup target add aarch64-pc-windows-msvc
+      - name: Build (x64)
+        run: cargo build --release --locked
+      - name: Build (ARM64)
+        run: cargo build --release --locked --target aarch64-pc-windows-msvc
+      - name: Build (test build for this server only; never given to anyone)
+        # The real exe refuses to run on Windows Server, which is what this build server is. This copy differs only
+        # in opening its window here (its title says TEST BUILD), so the window checks below can run.
+        run: cargo build --release --locked --features test-on-server --target-dir target/server-test
+      - name: Show what was built
+        shell: pwsh
+        run: |
+          foreach ($p in 'target/release/HedgehogTFC.exe', 'target/aarch64-pc-windows-msvc/release/HedgehogTFC.exe') {
+            $exe = Get-Item $p
+            "{0}  {1:N0} bytes  version {2}  {3} / {4}" -f $p, $exe.Length, $exe.VersionInfo.FileVersion, $exe.VersionInfo.ProductName, $exe.VersionInfo.CompanyName
+            (Get-FileHash $exe -Algorithm SHA256).Hash
+            $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe.FullName))
+            if ($text -notmatch 'requireAdministrator') { throw "manifest missing from $p" }
+            if ($exe.VersionInfo.CompanyName -ne 'Hedgehog') { throw "version details missing from $p" }
+          }
+      - name: Imports (which Windows DLLs the exe needs at start)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          foreach ($p in 'target/release/HedgehogTFC.exe', 'target/aarch64-pc-windows-msvc/release/HedgehogTFC.exe') {
+            $out = & $dumpbin /dependents /loadconfig /headers $p
+            $out | Select-String -Pattern '\.dll|Dependent Load|Guard|CET|Dynamic base|NX compatible|High Entropy'
+            # Control Flow Guard, address-space randomisation and no-execute memory must be on in the exe itself.
+            foreach ($need in 'Control Flow Guard', 'Dynamic base', 'NX compatible') {
+              if (-not ($out -match $need)) { throw "$p is missing: $need" }
+            }
+            # Restart Manager's library must not be needed at start: Windows would look beside the exe for the
+            # library it depends on (issue #1, VM test 2026-11-16). It is loaded on first use, from System32 only.
+            if ($out -match 'rstrtmgr\.dll') { throw "$p needs rstrtmgr.dll at start" }
+            if (-not ($out -match '800 Dependent Load Flag')) { throw "$p is missing the System32-only loader setting" }
+          }
+      - name: The real exe refuses to run on Windows Server and changes nothing
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Native -Name Refuse -MemberDefinition @'
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int max);
+          '@
+          $p = Start-Process -FilePath target/release/HedgehogTFC.exe -PassThru
+          Start-Sleep -Seconds 4
+          $p.Refresh()
+          if ($p.HasExited) { throw "the exe exited without saying why (code $($p.ExitCode))" }
+          $main = [Native.Refuse]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, 'HedgehogTFC', [NullString]::Value)
+          $said = @()
+          $box = $p.MainWindowHandle
+          $c = [IntPtr]::Zero
+          while ($box -ne [IntPtr]::Zero -and ($c = [Native.Refuse]::FindWindowEx($box, $c, 'Static', [NullString]::Value)) -ne [IntPtr]::Zero) {
+            $t = New-Object System.Text.StringBuilder 512; [void][Native.Refuse]::GetWindowText($c, $t, 512); $said += $t.ToString()
+          }
+          Stop-Process -Id $p.Id -Force
+          "message shown: $($said -join ' | ')"
+          if ($main -ne [IntPtr]::Zero) { throw "the real exe opened its cleaning window on Windows Server" }
+          if (-not ($said -match "doesn't run on Windows Server")) { throw "the real exe did not say it doesn't run on Windows Server" }
+      - name: Start the test build, time how long its window is empty, run a Preview (changes nothing), photograph it
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          Add-Type -Namespace Native -Name Win -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+          [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+          [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          [DllImport("user32.dll")] public static extern IntPtr GetDesktopWindow();
+          [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int max);
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, System.Text.StringBuilder l);
+          [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+          public struct RECT { public int Left, Top, Right, Bottom; }
+          '@
+          [void][Native.Win]::SetProcessDPIAware()
+          # The strip of the window where the first line of text is: light background with dark text once drawn.
+          function Test-TextDrawn([IntPtr]$h) {
+            $r = New-Object Native.Win+RECT
+            if (-not [Native.Win]::GetWindowRect($h, [ref]$r)) { return $false }
+            $bmp = New-Object System.Drawing.Bitmap 400, 30
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($r.Left + 24, $r.Top + 46, 0, 0, $bmp.Size)
+            $dark = 0; $light = 0
+            for ($y = 0; $y -lt 30; $y += 2) { for ($x = 0; $x -lt 400; $x += 2) {
+              $c = $bmp.GetPixel($x, $y)
+              if ($c.R -lt 90 -and $c.G -lt 90 -and $c.B -lt 90) { $dark++ } elseif ($c.R -gt 200 -and $c.G -gt 200 -and $c.B -gt 200) { $light++ }
+            } }
+            $g.Dispose(); $bmp.Dispose()
+            return ($dark -ge 20 -and $light -ge 1500)
+          }
+          # Run the check a few times first so its own start-up cost isn't counted as time the window was empty.
+          1..3 | ForEach-Object { [void](Test-TextDrawn ([Native.Win]::GetDesktopWindow())) }
+          $t = [System.Diagnostics.Stopwatch]::StartNew(); [void](Test-TextDrawn ([Native.Win]::GetDesktopWindow())); "one check takes $($t.ElapsedMilliseconds) ms"
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $exe = 'target/server-test/release/HedgehogTFC.exe'
+          $p = Start-Process -FilePath $exe -PassThru
+          $shown = $null; $drawn = $null
+          while ($sw.ElapsedMilliseconds -lt 20000 -and $null -eq $drawn) {
+            $p.Refresh()
+            if ($p.HasExited) { throw "the exe exited on its own (code $($p.ExitCode))" }
+            $h = $p.MainWindowHandle
+            if ($h -ne [IntPtr]::Zero -and [Native.Win]::IsWindowVisible($h)) {
+              if ($null -eq $shown) { $shown = $sw.ElapsedMilliseconds }
+              if (Test-TextDrawn $h) { $drawn = $sw.ElapsedMilliseconds }
+            }
+          }
+          "window title: $($p.MainWindowTitle)"
+          # Start can't be clicked for the first 5 seconds and counts down; then it can, and nothing has started by
+          # itself. The list and the progress bar are hidden until Start is clicked.
+          function Get-Buttons {
+            $found = @{}; $b = [IntPtr]::Zero
+            while (($b = [Native.Win]::FindWindowEx($h, $b, 'Button', [NullString]::Value)) -ne [IntPtr]::Zero) {
+              $t = New-Object System.Text.StringBuilder 64; [void][Native.Win]::GetWindowText($b, $t, 64)
+              $found[$t.ToString()] = [Native.Win]::IsWindowEnabled($b)
+            }
+            $found
+          }
+          function Test-ListHidden {
+            foreach ($cls in 'Edit', 'msctls_progress32') {
+              $c = [Native.Win]::FindWindowEx($h, [IntPtr]::Zero, $cls, [NullString]::Value)
+              if ($c -eq [IntPtr]::Zero) { throw "no $cls control" }
+              if ([Native.Win]::IsWindowVisible($c)) { throw "the $cls control is visible before Start is clicked" }
+            }
+          }
+          $early = Get-Buttons
+          "at $($sw.ElapsedMilliseconds) ms: $(($early.GetEnumerator() | ForEach-Object { "$($_.Key) enabled=$($_.Value)" }) -join '; ')"
+          $waiting = @($early.Keys | Where-Object { $_ -match '^Start \([1-5]\)$' })
+          if ($waiting.Count -ne 1 -or $early[$waiting[0]]) { throw "Start should be greyed out and counting down at first" }
+          Test-ListHidden
+          Start-Sleep -Milliseconds 6500
+          $late = Get-Buttons
+          "at $($sw.ElapsedMilliseconds) ms: $(($late.GetEnumerator() | ForEach-Object { "$($_.Key) enabled=$($_.Value)" }) -join '; ')"
+          # Beta: Start stays grey after the wait until a Preview has finished (owner, 2026-11-25).
+          if ($late['Start']) { throw "Start must not be clickable before a Preview (beta)" }
+          if (-not $late['Exit']) { throw "Exit should be clickable: nothing may start by itself" }
+          if (-not $late['Preview (deletes nothing)']) { throw "Preview should be there and clickable" }
+          Test-ListHidden
+
+          # Click Preview: it lists what Start would remove on this machine and changes nothing. Then Start must be
+          # on offer again, and Exit must still read Exit (nothing has been cleaned).
+          $previewButton = [IntPtr]::Zero; $b = [IntPtr]::Zero
+          while (($b = [Native.Win]::FindWindowEx($h, $b, 'Button', [NullString]::Value)) -ne [IntPtr]::Zero) {
+            $t = New-Object System.Text.StringBuilder 64; [void][Native.Win]::GetWindowText($b, $t, 64)
+            if ($t.ToString() -eq 'Preview (deletes nothing)') { $previewButton = $b }
+          }
+          $tempBefore = @(Get-ChildItem -Force -Recurse -File $env:TEMP -ErrorAction SilentlyContinue).Count
+          [void][Native.Win]::PostMessage($previewButton, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)   # BM_CLICK
+          $edit = [Native.Win]::FindWindowEx($h, [IntPtr]::Zero, 'Edit', [NullString]::Value)
+          $list = ''; $waited = [System.Diagnostics.Stopwatch]::StartNew()
+          while ($waited.ElapsedMilliseconds -lt 180000) {
+            Start-Sleep -Milliseconds 500
+            $t = New-Object System.Text.StringBuilder 65536
+            [void][Native.Win]::SendMessage($edit, 0x000D, [IntPtr]65536, $t)   # WM_GETTEXT
+            $list = $t.ToString()
+            if ($list -match 'Would free') { break }
+          }
+          "preview took about $($waited.ElapsedMilliseconds) ms and listed:"
+          $list
+          if (-not $list.StartsWith('Preview: nothing has been deleted')) { throw "the preview's list doesn't start by saying nothing has been deleted" }
+          if ($list -notmatch 'Preview: nothing has been deleted\. Would free .+ \(\d+ files?\)') { throw "no preview summary" }
+          if (-not [Native.Win]::IsWindowVisible($edit)) { throw "the list should be visible after a preview" }
+          $after = Get-Buttons
+          "after the preview: $(($after.GetEnumerator() | ForEach-Object { "$($_.Key) enabled=$($_.Value)" }) -join '; ')"
+          if (-not $after['Start'] -or -not $after['Exit'] -or -not $after['Preview (deletes nothing)']) { throw "after a preview Start, Exit and Preview should all be on offer" }
+          $tempAfter = @(Get-ChildItem -Force -Recurse -File $env:TEMP -ErrorAction SilentlyContinue).Count
+          "files in this account's Temp before the preview: $tempBefore, after: $tempAfter"
+          if ($tempBefore -gt 0 -and $tempAfter -lt $tempBefore * 0.9) { throw "files disappeared from Temp during a preview" }
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+          $bmp.Save("$PWD/window.png")
+          $loaded = $p.Modules | ForEach-Object { $_.FileName }
+          Stop-Process -Id $p.Id -Force
+          if (-not $p.MainWindowTitle.StartsWith('Hedgehog TFC - Temp File Cleaner v')) { throw "no window" }
+          if ($null -eq $drawn) { throw "the window was on screen for 20 seconds without its text" }
+          "window on screen after $shown ms; text on screen after $drawn ms; seen empty for at most $($drawn - $shown) ms (one check takes the time shown above)"
+          if ($drawn - $shown -gt 500) { throw "the window sat empty for $($drawn - $shown) ms" }
+
+          # The same exe again from a folder that holds a copy of every Windows DLL it had loaded: none of the
+          # copies may be used.
+          $dir = Join-Path $env:RUNNER_TEMP 'planted'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item $exe $dir
+          $planted = 0
+          foreach ($m in $loaded) {
+            $name = Split-Path $m -Leaf
+            $src = Join-Path $env:SystemRoot "System32\$name"
+            if ($name -like '*.dll' -and (Test-Path $src)) { Copy-Item $src $dir -ErrorAction SilentlyContinue; $planted++ }
+          }
+          "planted $planted copies beside the exe"
+          if ($planted -lt 10) { throw "too few DLLs planted for the check to mean anything" }
+          $p = Start-Process -FilePath (Join-Path $dir 'HedgehogTFC.exe') -WorkingDirectory $dir -PassThru
+          Start-Sleep -Seconds 5
+          $p.Refresh()
+          if ($p.HasExited) { throw "the exe exited on its own beside the copies (code $($p.ExitCode))" }
+          $bad = $p.Modules | Where-Object { $_.FileName -like "$dir\*" -and $_.FileName -notlike '*\HedgehogTFC.exe' } | ForEach-Object { $_.FileName }
+          $count = $p.Modules.Count
+          Stop-Process -Id $p.Id -Force
+          "$count DLLs loaded; from the exe's folder: $(@($bad).Count)"
+          if ($bad) { throw "loaded from the exe's folder: $($bad -join ', ')" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: window-screenshot
+          path: window.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hedgehogtfc-unsigned-beta
+          path: |
+            target/release/HedgehogTFC.exe
+            target/aarch64-pc-windows-msvc/release/HedgehogTFC.exe

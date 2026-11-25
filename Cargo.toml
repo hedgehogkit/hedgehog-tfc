@@ -1,0 +1,59 @@
+[package]
+name = "tempcleaner"
+version = "0.7.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Hedgehog TFC - Temp File Cleaner: a point-and-shoot temp file cleaner for Windows 10 and 11"
+license = "MIT"
+publish = false
+
+[lib]
+name = "tempcleaner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "HedgehogTFC"
+path = "src/main.rs"
+test = false
+
+# One dependency: Microsoft's own Rust bindings for Windows, pinned to an exact version. Cargo.lock pins everything it
+# pulls in (all of it Microsoft's windows-* crates plus the standard proc-macro helpers).
+[target.'cfg(windows)'.dependencies.windows]
+version = "=0.62.2"
+features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_RestartManager",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[features]
+# For the build server only, which runs Windows Server: lets the window open there so the checks that need a window
+# can run. The window title says TEST BUILD. Never used for a build that is given to anyone; the build server also
+# checks that the real exe refuses to run there.
+test-on-server = []
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+strip = "symbols"
