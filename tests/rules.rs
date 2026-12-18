@@ -21,6 +21,7 @@ fn every_profile_and_browser_is_found() {
         "alice: Brave ShaderCache",
         "alice: Vivaldi (Default) Code Cache",
         "alice: Opera Cache",
+        "alice: Opera GX Cache",
         "alice: Firefox (abcd.default-release) cache2",
         "Windows Temp",
         "Network Service Temp",
@@ -89,21 +90,24 @@ fn accepts_temp_and_cache_folders_only() {
 }
 
 #[test]
-fn a_custom_temp_setting_must_look_like_a_temp_folder() {
+fn a_custom_temp_setting_must_be_a_folder_named_temp_or_tmp() {
     let mut m = FakeMachine::new();
-    let (junk, my_temp, tmp) = (m.p(r"D\Junk"), m.p(r"D\MyTemp"), m.p(r"D\tmp"));
-    for d in [&junk, &my_temp, &tmp] {
+    let (temp, tmp) = (m.p(r"D\TEMP"), m.p(r"E\tmp"));
+    let refused = [m.p(r"D\Junk"), m.p(r"D\MyTemp"), m.p(r"D\Templates"), m.p(r"D\tmpfs-cache"), m.p(r"D\Temp2")];
+    for d in refused.iter().chain([&temp, &tmp]) {
         fs::create_dir_all(d).unwrap();
     }
-    assert!(!is_safe_contents_target(&junk, &m.layout, true));
-    assert!(is_safe_contents_target(&my_temp, &m.layout, true));
+    for d in &refused {
+        assert!(!is_safe_contents_target(d, &m.layout, true), "accepted: {}", d.display());
+    }
+    assert!(is_safe_contents_target(&temp, &m.layout, true));
     assert!(is_safe_contents_target(&tmp, &m.layout, true));
 
-    m.layout.extra_system_temps.push(junk.clone());
-    m.layout.extra_system_temps.push(my_temp.clone());
+    m.layout.extra_system_temps.push(refused[2].clone());
+    m.layout.extra_system_temps.push(temp.clone());
     let paths: Vec<String> = targets::build(&m.layout, &targets::StdDisk).iter().map(|t| norm(&t.path)).collect();
-    assert!(!paths.contains(&norm(&junk)));
-    assert!(paths.contains(&norm(&my_temp)));
+    assert!(!paths.contains(&norm(&refused[2])));
+    assert!(paths.contains(&norm(&temp)));
 }
 
 #[test]

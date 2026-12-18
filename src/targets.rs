@@ -343,8 +343,8 @@ fn meta_is_link(m: &std::fs::Metadata) -> bool {
 }
 
 /// Last line of defence: refuses any target that isn't plainly a temp or cache folder.
-/// `custom` is for a TEMP setting read from the machine's registry: accepted only if the folder is plainly a temp
-/// folder by name.
+/// `custom` is for a TEMP setting read from the machine's registry: accepted only if the folder is named `Temp` or
+/// `Tmp` (any letter case). A name that merely contains "temp", such as `Templates`, is refused.
 pub fn is_safe_contents_target(path: &Path, m: &MachineLayout, custom: bool) -> bool {
     if path.as_os_str().is_empty() {
         return false;
@@ -384,8 +384,7 @@ pub fn is_safe_contents_target(path: &Path, m: &MachineLayout, custom: bool) -> 
 
     let leaf = full_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if custom {
-        let l = leaf.to_ascii_lowercase();
-        return l.contains("temp") || l.contains("tmp");
+        return leaf.eq_ignore_ascii_case("temp") || leaf.eq_ignore_ascii_case("tmp");
     }
     CACHE_LEAVES.iter().any(|c| c.eq_ignore_ascii_case(&leaf))
 }

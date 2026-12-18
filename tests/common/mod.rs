@@ -63,6 +63,7 @@ impl FakeMachine {
                 m.k(&u, &format!(r"{ud}Default\Login Data"));
                 m.k(&u, &format!(r"{ud}Default\Network\Cookies"));
                 m.k(&u, &format!(r"{ud}Default\Local Storage\leveldb\000003.log"));
+                m.k(&u, &format!(r"{ud}Default\Session Storage\000003.log"));
                 m.k(&u, &format!(r"{ud}Default\IndexedDB\x\y"));
                 m.k(&u, &format!(r"{ud}Default\Service Worker\CacheStorage\x"));
                 m.k(&u, &format!(r"{ud}Default\Extensions\abc\manifest.json"));
@@ -70,6 +71,8 @@ impl FakeMachine {
             }
             m.j(&u, r"AppData\Local\Opera Software\Opera Stable\Cache\Cache_Data\f_1");
             m.k(&u, r"AppData\Roaming\Opera Software\Opera Stable\Bookmarks");
+            m.j(&u, r"AppData\Local\Opera Software\Opera GX Stable\Cache\Cache_Data\f_1");
+            m.k(&u, r"AppData\Roaming\Opera Software\Opera GX Stable\Bookmarks");
             m.j(&u, r"AppData\Local\Mozilla\Firefox\Profiles\abcd.default-release\cache2\entries\E1");
             m.j(&u, r"AppData\Local\Mozilla\Firefox\Profiles\abcd.default-release\startupCache\s.bin");
             m.k(&u, r"AppData\Roaming\Mozilla\Firefox\Profiles\abcd.default-release\places.sqlite");
@@ -97,6 +100,10 @@ impl FakeMachine {
         m.k(&win, "MEMORY.DMP");
         m.k(&win, r"Prefetch\APP.EXE-1234.pf");
         m.k(&win, r"SoftwareDistribution\Download\update.cab");
+        // Delivery Optimization's cache sits in the same service profile as a Temp folder that is cleaned.
+        m.k(&win, r"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache\x");
+        m.k(&win, r"System32\winevt\Logs\System.evtx");
+        m.k(&root, r"ProgramData\Microsoft\Windows\WER\ReportArchive\AppCrash_x\Report.wer");
         m.k(&root, "pagefile.sys");
         m.k(&root, r"Windows.old\Windows\x");
         m.k(&root, r"$Recycle.Bin\S-1-5-21\$R123.docx");

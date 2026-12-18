@@ -209,6 +209,24 @@ fn a_junction_inside_temp_is_removed_without_touching_its_target() {
 }
 
 #[test]
+fn broken_links_inside_a_browser_cache_are_removed() {
+    let m = FakeMachine::new();
+    let cache = m.p(r"Users\alice\AppData\Local\Google\Chrome\User Data\Default\Cache");
+    let gone = m.p(r"Users\alice\gone");
+    let (dir_link, file_link) = (cache.join("dangling-dir"), cache.join("Cache_Data").join("dangling-file"));
+    symlink_dir(gone.join("dir"), &dir_link).unwrap();
+    symlink_file(gone.join("file"), &file_link).unwrap();
+    let rs = clean_all(&m);
+    assert!(fs::symlink_metadata(&dir_link).is_err(), "the broken folder link is gone");
+    assert!(fs::symlink_metadata(&file_link).is_err(), "the broken file link is gone");
+    assert!(!gone.exists(), "nothing was created where the links pointed");
+    let r = for_label(&rs, "alice: Chrome (Default) Cache");
+    assert_eq!(r.links_removed, 2);
+    assert_eq!(r.failed, 0);
+    all_keepers_stay(&m);
+}
+
+#[test]
 fn a_temp_folder_that_is_itself_a_link_is_skipped() {
     let m = FakeMachine::new();
     let temp = m.p(r"Users\bob\AppData\Local\Temp");

@@ -25,7 +25,8 @@ Parity with TFC 3.x, updated for Windows 10/11. Every path is a cache or temp lo
 **Per profile.** Profiles come from the registry's ProfileList, not by listing `C:\Users` (local and domain accounts
 `S-1-5-21-…`, Microsoft Entra ID accounts `S-1-12-1-…`; profiles can live elsewhere, and `C:\Users` holds leftovers),
 skipping Windows setup's `defaultuser*` shells. In each:
-- `AppData\Local\Temp` (and the profile's `TEMP`/`TMP` if set elsewhere in that user's registry `Environment`)
+- `AppData\Local\Temp` (a profile's own `TEMP`/`TMP` setting is not read: the user can change it, and the cleaner
+  runs as administrator)
 - `AppData\Local\Microsoft\Windows\INetCache` (IE / legacy WebView cache)
 - `AppData\LocalLow\Sun\Java\Deployment\cache`
 - **Chromium browsers**, in every profile folder (`Default`, `Profile N`, `Guest Profile`): `Cache`, `Code Cache`,
@@ -36,7 +37,8 @@ skipping Windows setup's `defaultuser*` shells. In each:
 - **Firefox**, every profile under `AppData\Local\Mozilla\Firefox\Profiles\*`: `cache2`, `startupCache`, `thumbnails`
 
 **System:**
-- `%SystemRoot%\Temp`, and the machine `TEMP`/`TMP` from the Session Manager `Environment` key if different (TFC 1.0.2)
+- `%SystemRoot%\Temp`, and the machine `TEMP`/`TMP` from the Session Manager `Environment` key if different (TFC 1.0.2),
+  only if that folder is named `Temp` or `Tmp`
 - Service accounts: `%SystemRoot%\ServiceProfiles\LocalService\AppData\Local\Temp`, `…\NetworkService\…\Temp`,
   `%SystemRoot%\System32\config\systemprofile\AppData\Local\Temp`
 - `*.tmp` files (not folders, not recursive) in the system drive root, `%SystemRoot%`, `System32` and `SysWOW64` (TFC 1.0)
